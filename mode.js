@@ -113,7 +113,10 @@ async function download(cfg, url) {
   });
   jwt ||= cfg.jwt || '';
   if (!jwt) await login(cfg);
+  const t = Date.now();
+  const sec = () => ((Date.now() - t) / 1000).toFixed(1) + 'ث';
   let r = await get(url);
+  console.log('[وقت] وصلت ترويسة التنزيل', sec(), 'الحالة', r.status, 'النوع', r.headers.get('content-type'), 'الطول', r.headers.get('content-length'), 'الترميز', r.headers.get('transfer-encoding'), 'تحويل', r.redirected);
   const denied = () => r.status === 401 || r.status === 403 || (r.headers.get('content-type') || '').includes('text/html');
   if (denied()) { await login(cfg); r = await get(url); }
   // بعض الخوادم ترجع JSON فيه رابط التنزيل الفعلي بدل الملف
@@ -126,7 +129,16 @@ async function download(cfg, url) {
   // صفحة تسجيل الدخول ليست هي الملف، فلا نرسلها للزبون
   const type = r.headers.get('content-type') || '';
   if (!r.ok || type.includes('text/html')) throw new Error('تنزيل ' + r.status + ' ' + type);
-  return r.arrayBuffer();
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of r.body) {
+    if (!size) console.log('[وقت] أول جزء من الملف', sec());
+    chunks.push(chunk);
+    size += chunk.length;
+    console.log('[وقت] وصل', size, 'بايت عند', sec());
+  }
+  console.log('[وقت] انتهى التنزيل', sec(), size, 'بايت');
+  return Buffer.concat(chunks);
 }
 
 module.exports = { login, newConversation, ask, upload, download };
