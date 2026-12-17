@@ -10,12 +10,17 @@ const post = (cfg, path, body, ms) => fetch(cfg.modeServer.replace(/\/+$/, '') +
 
 async function login(cfg) {
   jwt = '';
+  const t = Date.now();
   const d = await (await post(cfg, '/accounts/api/restore', { password: cfg.modePassword }, 60000)).json();
   if (!d.ok || !d.account?.jwt) throw new Error(d.error || 'فشل الدخول إلى Mode Agent');
   jwt = d.account.jwt;
+  cfg.jwt = jwt;
+  cfg.saveSession?.(); // نحفظ الدخول ليبقى بعد إعادة التشغيل
+  console.log('[وقت] تسجيل دخول جديد', ((Date.now() - t) / 1000).toFixed(1) + 'ث');
 }
 
 async function call(cfg, path, body, stream) {
+  jwt ||= cfg.jwt || '';
   if (!jwt) await login(cfg);
   const env = { service: 'chat', method: 'POST', path, body, ...(stream && { stream: true }) };
   let r = await post(cfg, '/mode/api/call', env, 300000);
@@ -106,6 +111,7 @@ async function download(cfg, url) {
     headers: { 'User-Agent': 'ApkLive-Android/1.0', ...(new URL(target).origin === origin && { Authorization: 'Bearer ' + jwt }) },
     signal: AbortSignal.timeout(120000)
   });
+  jwt ||= cfg.jwt || '';
   if (!jwt) await login(cfg);
   let r = await get(url);
   const denied = () => r.status === 401 || r.status === 403 || (r.headers.get('content-type') || '').includes('text/html');
