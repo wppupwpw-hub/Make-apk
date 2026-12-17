@@ -45,7 +45,10 @@ function reply(text) {
 // ننزّل الملف من Mode Agent ثم نرفعه إلى ماسنجر كمرفق (الحد 25MB)
 async function sendFile(user, { url, name }) {
   // الملفات من نوع html تصل بنوع text/html فلا يمكن تمييزها عن صفحة الدخول
+  let t = Date.now();
+  const lap = step => { console.log('[وقت]', step, name, ((Date.now() - t) / 1000).toFixed(1) + 'ث'); t = Date.now(); };
   const data = await mode.download(cfg, url);
+  lap('التنزيل من Mode Agent');
   if (data.byteLength > 25e6) throw new Error('الملف أكبر من 25MB');
   const ext = name.split('.').pop().toLowerCase();
   const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', mp4: 'video/mp4', mp3: 'audio/mpeg', pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain', csv: 'text/csv', apk: 'application/vnd.android.package-archive',
@@ -58,6 +61,7 @@ async function sendFile(user, { url, name }) {
   form.set('filedata', new Blob([data], { type: mime }), name);
   const d = await (await fetch('https://graph.facebook.com/me/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + cfg.pageToken }, body: form })).json();
   if (d.error) throw new Error(d.error.message);
+  lap('الرفع إلى ماسنجر');
 }
 
 async function deliver(user, file) {
@@ -100,11 +104,13 @@ async function answer(user, text, attached) {
   attached = [...(pending.get(user) || []), ...attached];
   pending.delete(user);
   let out = attached.length ? '' : reply(text), files = [];
+  const start = Date.now();
+  const mark = step => console.log('[وقت]', step, 'بعد', ((Date.now() - start) / 1000).toFixed(1) + 'ث من الطلب');
   if (!out) {
     const typing = () => send({ sender_action: 'typing_on' }).catch(() => {});
     typing();
     const timer = setInterval(typing, 15000);
-    const onFile = file => deliver(user, file);
+    const onFile = file => { mark('Mode Agent شارك الملف'); return deliver(user, file); };
     try {
       const old = cfg.chats[user];
       try { ({ text: out, files } = await aiReply(user, text, attached, onFile)); }
@@ -127,11 +133,14 @@ async function answer(user, text, attached) {
     .replace(new RegExp('(?:' + host + '|(?<![\\w/.])/d/)[^\\s)]*', 'g'), '');
   // ماسنجر لا يعرض تنسيق Markdown
   out = out.replace(/^\|?[\s:|-]*---[\s:|-]*\n/gm, '').replace(/`|\*\*/g, '');
+  mark('اكتمل رد Mode Agent');
   // حد ماسنجر 2000 حرف للرسالة
   for (const part of out.match(/[\s\S]{1,1900}/g) || []) {
     await send({ messaging_type: 'RESPONSE', message: { text: part } });
   }
-  await Promise.all(files.map(f => f.sent || deliver(user, f)));
+  mark('أرسل النص');
+  await Promise.all(files.map(f => f.sent || (mark('الملف وُجد بالبحث في القائمة'), deliver(user, f))));
+  if (files.length) mark('وصل الملف');
 }
 
 async function handle(data) {
