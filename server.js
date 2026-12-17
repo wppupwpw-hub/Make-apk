@@ -18,6 +18,7 @@ if (process.env.INSTRUCTIONS) cfg.instructions = process.env.INSTRUCTIONS;
 cfg.verifyToken = process.env.VERIFY_TOKEN || cfg.verifyToken || crypto.randomBytes(16).toString('hex');
 const save = () => fs.writeFileSync(FILE, JSON.stringify(cfg, null, 2));
 save();
+cfg.saveSession = save;
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
