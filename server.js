@@ -67,7 +67,15 @@ async function sendFile(user, { url, name }) {
 
 // الصور فقط تصل كمرفق، وغيرها يصل برابط Google Drive يعطيه الوكيل
 const isImage = name => /\.(jpe?g|png|gif|webp)$/i.test(name);
-const DRIVE_RULE = process.env.DRIVE_RULE || 'تعليمات ثابتة: إذا أنشأت ملفاً ليس صورة (PDF أو Word أو Excel أو ZIP أو غيرها) فارفعه إلى Google Drive وضع في ردك رابط التحميل المباشر، ولا تشاركه كمرفق ولا تعطني رابط خادمك. أما الصور فشاركها كملف عادي.';
+const DRIVE_RULE = process.env.DRIVE_RULE || 'تعليمات ثابتة: إذا أنشأت ملفاً ليس صورة (PDF أو Word أو Excel أو ZIP أو غيرها) فارفعه إلى Google Drive وضع في ردك رابط التحميل المباشر، ولا تشاركه كمرفق ولا تعطني رابط خادمك. أما الصور فشاركها كملف عادي. من ملفات التشغيل لا تنشئ إلا تطبيقات أندرويد APK، ولا تنشئ exe أو bat أو cmd أو msi أو jar أو scr أو vbs أو ps1 أو dll أو sh أو dmg.';
+
+// حد يومي للملفات غير الصور لكل مستخدم (يُصفَّر عند إعادة التشغيل)
+const FILE_LIMIT = Number(process.env.FILE_LIMIT ?? 3);
+const BLOCKED = /\.(exe|bat|cmd|msi|jar|scr|com|vbs|ps1|dll|sh|dmg|app)$/i;
+const usage = new Map();
+const today = () => new Date().toISOString().slice(0, 10);
+const used = user => { const u = usage.get(user); return u && u.day === today() ? u.n : 0; };
+const addUsed = (user, n) => usage.set(user, { day: today(), n: used(user) + n });
 
 async function deliver(user, file) {
   if (!isImage(file.name)) return; // لا ننزّله ولا نرفعه: الرابط يكفي
@@ -95,7 +103,7 @@ async function aiReply(user, text, attached, onFile) {
     const name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || 'file';
     parts.push(await mode.upload(cfg, cid, name, (r.headers.get('content-type') || 'application/octet-stream').split(';')[0], data));
   }
-  const answer = await mode.ask(cfg, cid, (first && cfg.instructions ? cfg.instructions + '\n\n' + text : text) + '\n\n' + DRIVE_RULE, parts, onFile);
+  const answer = await mode.ask(cfg, cid, (first && cfg.instructions ? cfg.instructions + '\n\n' + text : text) + '\n\n' + DRIVE_RULE + (used(user) >= FILE_LIMIT ? '\nانتهى حد الملفات اليومي لهذا المستخدم: لا تنشئ ملفات ولا ترفع شيئاً إلى Drive اليوم، واعتذر له بلطف.' : ''), parts, onFile);
   if (first) { cfg.chats[user] = cid; save(); }
   return answer;
 }
@@ -139,6 +147,22 @@ async function answer(user, text, attached) {
     .replace(new RegExp('(?:' + host + '|(?<![\\w/.])/d/)[^\\s)]*', 'g'), '');
   // ماسنجر لا يعرض تنسيق Markdown
   out = out.replace(/^\|?[\s:|-]*---[\s:|-]*\n/gm, '').replace(/`|\*\*/g, '');
+  // ملفات التشغيل غير APK ممنوعة، وللمستخدم حد يومي، وتطبيقات APK تصل مع تنبيه
+  const docs = files.filter(f => !isImage(f.name));
+  if (docs.length) {
+    if (docs.some(f => BLOCKED.test(f.name))) {
+      console.log('[منع] ملف تشغيل غير APK', user, docs.map(f => f.name).join());
+      out = 'عذراً، لا أستطيع إرسال هذا النوع من الملفات. يمكنني إنشاء تطبيق أندرويد (APK) أو PDF أو Word أو ZIP.';
+      files = files.filter(f => isImage(f.name));
+    } else if (used(user) >= FILE_LIMIT) {
+      console.log('[حد] تجاوز الحد اليومي', user, docs.map(f => f.name).join());
+      out = 'وصلت إلى الحد اليومي للملفات (' + FILE_LIMIT + ' ملفات). جرّب غداً من فضلك.';
+      files = files.filter(f => isImage(f.name));
+    } else {
+      addUsed(user, docs.length);
+      if (docs.some(f => /\.apk$/i.test(f.name))) out += '\n\n⚠️ هذا التطبيق أُنشئ آلياً ولم يُفحص بشرياً، ثبّته على مسؤوليتك.';
+    }
+  }
   mark('اكتمل رد Mode Agent');
   // حد ماسنجر 2000 حرف للرسالة
   for (const part of out.match(/[\s\S]{1,1900}/g) || []) {
