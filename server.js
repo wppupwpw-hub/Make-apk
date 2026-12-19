@@ -65,7 +65,12 @@ async function sendFile(user, { url, name }) {
   lap('الرفع إلى ماسنجر');
 }
 
+// الصور فقط تصل كمرفق، وغيرها يصل برابط Google Drive يعطيه الوكيل
+const isImage = name => /\.(jpe?g|png|gif|webp)$/i.test(name);
+const DRIVE_RULE = process.env.DRIVE_RULE || 'تعليمات ثابتة: إذا أنشأت ملفاً ليس صورة (PDF أو Word أو Excel أو ZIP أو غيرها) فارفعه إلى Google Drive وضع في ردك رابط التحميل المباشر، ولا تشاركه كمرفق ولا تعطني رابط خادمك. أما الصور فشاركها كملف عادي.';
+
 async function deliver(user, file) {
+  if (!isImage(file.name)) return; // لا ننزّله ولا نرفعه: الرابط يكفي
   try { await sendFile(user, file); }
   catch (e) {
     console.error('فشل إرسال الملف:', file.name, file.url, e.message);
@@ -90,7 +95,7 @@ async function aiReply(user, text, attached, onFile) {
     const name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || 'file';
     parts.push(await mode.upload(cfg, cid, name, (r.headers.get('content-type') || 'application/octet-stream').split(';')[0], data));
   }
-  const answer = await mode.ask(cfg, cid, first && cfg.instructions ? cfg.instructions + '\n\n' + text : text, parts, onFile);
+  const answer = await mode.ask(cfg, cid, (first && cfg.instructions ? cfg.instructions + '\n\n' + text : text) + '\n\n' + DRIVE_RULE, parts, onFile);
   if (first) { cfg.chats[user] = cid; save(); }
   return answer;
 }
@@ -140,6 +145,10 @@ async function answer(user, text, attached) {
     await send({ messaging_type: 'RESPONSE', message: { text: part } });
   }
   mark('أرسل النص');
+  // ملف غير صورة بلا رابط Drive في الرد: ننبه الزبون بدل أن يبقى بلا شيء
+  if (files.some(f => !isImage(f.name)) && !/drive\.google\.com|docs\.google\.com/.test(out)) {
+    await send({ messaging_type: 'RESPONSE', message: { text: 'تم إنشاء الملف لكن لم يصلني رابط Google Drive له. اطلب مني: «ارفع الملف إلى Drive».' } });
+  }
   await Promise.all(files.map(f => f.sent || (mark('الملف وُجد بالبحث في القائمة'), deliver(user, f))));
   if (files.length) mark('وصل الملف');
 }
